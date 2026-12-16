@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZipSplitter: split a folder into zips under any size limit</title>
+<meta name="description" content="Free Windows app that splits a big folder into separate zip files that all fit the limit of Discord (20 MB), email (18 MB) or Telegram (2 GB). Each zip opens by itself.">
+<link rel="canonical" href="https://anomo1.github.io/ZipSplitter/">
+<link rel="icon" href="icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ZipSplitter: split a folder into zips under any size limit">
+<meta property="og:description" content="Free Windows app that splits a big folder into separate zip files that all fit the limit of Discord (20 MB), email (18 MB) or Telegram (2 GB). Each zip opens by itself.">
+<meta property="og:url" content="https://anomo1.github.io/ZipSplitter/">
+<meta property="og:image" content="https://anomo1.github.io/ZipSplitter/plan.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#12352d">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "ZipSplitter", "url": "https://anomo1.github.io/ZipSplitter/", "description": "Free, open-source Windows app that splits a large folder into separate zip files that each stay under a size limit, such as 20 MB for Discord, 18 MB for email or 2 GB for Telegram.", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Windows 10, Windows 11, macOS, Linux", "softwareVersion": "0.2.0", "downloadUrl": "https://github.com/Anomo1/ZipSplitter/releases/latest/download/ZipSplitter.exe", "installUrl": "https://github.com/Anomo1/ZipSplitter/releases/latest/download/ZipSplitter.exe", "image": "https://anomo1.github.io/ZipSplitter/icon.png", "screenshot": "https://anomo1.github.io/ZipSplitter/plan.png", "isAccessibleForFree": true, "license": "https://www.apache.org/licenses/LICENSE-2.0", "sameAs": "https://github.com/Anomo1/ZipSplitter", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"}, "author": {"@type": "Person", "name": "Anomo", "url": "https://github.com/Anomo1"}, "featureList": ["Separate zips that each open by themselves", "No zip over the chosen size", "Cuts and rejoins files bigger than the limit", "Presets for Discord, email, Telegram and WhatsApp", "Works offline"]}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": "How do I split a folder into several zip files with a maximum size?", "acceptedAnswer": {"@type": "Answer", "text": "Open ZipSplitter, drop the folder in, choose the largest size a zip may have, and press the button. It makes as few zips as possible and none of them is over that size. It is free and runs on Windows without installing anything."}}, {"@type": "Question", "name": "How do I send a big folder on Discord?", "acceptedAnswer": {"@type": "Answer", "text": "Discord allows 20 MB per file on a free account. Choose Discord in ZipSplitter, and every zip stays under 20 MB. Upload them, and your friends can open each one on its own. With Nitro, type your own limit instead."}}, {"@type": "Question", "name": "How do I email a folder that is too big?", "acceptedAnswer": {"@type": "Answer", "text": "Choose Email. The zips stay under 18 MB, because Gmail's limit of 25 MB counts the file after it has grown by about a third for mailing. Send one zip per email."}}, {"@type": "Question", "name": "What if one file is bigger than the limit?", "acceptedAnswer": {"@type": "Answer", "text": "ZipSplitter cuts it into parts and spreads them over the zips. The receiver clicks “Put a set back together”, or follows the note that is included and joins the parts with 7-Zip or one command. Every byte is checked."}}, {"@type": "Question", "name": "How is this different from a split archive in 7-Zip or WinRAR?", "acceptedAnswer": {"@type": "Answer", "text": "A split archive (.zip.001, .part1.rar) is one archive in pieces. As a rule, nobody can unpack it until they have every piece. ZipSplitter makes separate, normal zips. Each one opens by itself, so a missing zip costs you only the files inside it."}}, {"@type": "Question", "name": "Is it safe and private?", "acceptedAnswer": {"@type": "Answer", "text": "Everything happens on your own computer. There is no account, no upload and no tracking. The code is open, and GitHub builds every release from that code. Windows may warn about an unknown publisher, because the app is not signed."}}, {"@type": "Question", "name": "Does it work on Mac and Linux?", "acceptedAnswer": {"@type": "Answer", "text": "Yes, with Python 3.10 or newer: pip install git+https://github.com/Anomo1/ZipSplitter. The ready-made download is for Windows 10 and 11."}}]}</script>
+<style>
+@font-face { font-family: Barlow; font-weight: 400; src: url(fonts/barlow-400.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: Barlow; font-weight: 600; src: url(fonts/barlow-600.woff2) format("woff2"); font-display: swap; }
+:root { --ink: #12352d; --ink-up: #1d483e; --soft-on-ink: #b4cdc5; --frost: #e8efee; --line: #cbd9d5; --leaf: #2f7a64; --soft: #46635b; --tape: #ff6fa8; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--frost); color: var(--ink); font: 400 1.125rem/1.6 Barlow, "Segoe UI", system-ui, sans-serif; }
+h1, h2, h3, strong, th { font-weight: 600; }
+h1, h2 { letter-spacing: -.015em; line-height: 1.08; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(2.5rem, 1.4rem + 4.6vw, 4.75rem); }
+h2 { font-size: clamp(1.75rem, 1.3rem + 1.8vw, 2.6rem); margin-bottom: 24px; }
+h3 { font-size: 1.25rem; line-height: 1.3; margin: 40px 0 8px; }
+p { margin: 0 0 16px; max-width: 64ch; }
+a { color: inherit; text-underline-offset: 3px; }
+code { font: .92em Consolas, ui-monospace, monospace; overflow-wrap: anywhere; }
+img { max-width: 100%; height: auto; display: block; }
+.wrap { width: min(1120px, 100% - 40px); margin-inline: auto; }
+:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+header { background: var(--ink); color: #fff; padding: 24px 0 72px; }
+nav { display: flex; align-items: center; gap: 12px; font-weight: 600; font-size: 1.25rem; margin-bottom: 64px; }
+nav a { margin-left: auto; font-size: 1rem; font-weight: 400; padding: 10px 0; }
+.lead { font-size: 1.3rem; color: var(--soft-on-ink); margin: 24px 0 32px; }
+.get { display: inline-block; background: var(--tape); color: var(--ink); font-weight: 600; font-size: 1.3rem; text-decoration: none; padding: 16px 28px; transition: transform .12s ease-out; }
+.get:active { transform: scale(.97); }
+@media (hover: hover) { .get:hover { background: #ff8dbb; } }
+.under { color: var(--soft-on-ink); font-size: 1rem; margin: 12px 0 0; }
+/* The zipper from the icon: teeth from the dark side and the light side, in turn. */
+.seam { height: 36px; background:
+  repeating-linear-gradient(90deg, var(--ink) 0 11px, transparent 11px 36px) 0 0 / 100% 14px no-repeat,
+  repeating-linear-gradient(90deg, transparent 0 18px, var(--frost) 18px 29px, transparent 29px 36px) 0 100% / 100% 14px no-repeat,
+  var(--tape); }
+section { padding: 72px 0 0; }
+.demo { display: grid; grid-template-columns: minmax(0, 784px) minmax(0, 1fr); gap: 40px; align-items: center; }
+ol { margin: 0; padding-left: 1.4em; display: grid; gap: 24px; }
+li::marker { font-weight: 600; color: var(--leaf); }
+li strong { display: block; font-size: 1.25rem; }
+.show { border: 1px solid var(--line); }
+.count { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 48px; align-items: center; }
+label { display: block; font-size: 1rem; color: var(--soft); margin-bottom: 4px; }
+input, select { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--soft); border-radius: 0; padding: 10px 12px; width: 100%; min-height: 48px; margin-bottom: 16px; }
+output { display: block; font-size: clamp(2.5rem, 1.5rem + 4vw, 4rem); font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.bars { display: grid; gap: 6px; margin-top: 16px; }
+.bars i { height: 12px; background: linear-gradient(var(--leaf) 0 0) 0 / var(--full, 100%) 100% no-repeat, var(--line); }
+.table { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; min-width: 640px; }
+th, td { text-align: left; vertical-align: top; padding: 14px 20px 14px 0; border-bottom: 1px solid var(--line); }
+thead th { border-bottom: 2px solid var(--ink); }
+td:nth-child(2), thead th:nth-child(2) { font-weight: 600; }
+footer { margin-top: 96px; background: var(--ink); color: var(--soft-on-ink); padding: 48px 0; }
+footer .get { margin-bottom: 24px; }
+@media (max-width: 960px) { .demo { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 720px) { .count { grid-template-columns: minmax(0, 1fr); gap: 24px; } nav { margin-bottom: 40px; } section { padding-top: 56px; } }
+@media (prefers-reduced-motion: reduce) { .get { transition: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <nav><img src="icon.png" width="40" height="40" alt=""> ZipSplitter <a href="https://github.com/Anomo1/ZipSplitter">Source code</a></nav>
+    <h1>Split a folder into zips that all fit</h1>
+    <p class="lead">ZipSplitter is a free Windows app that turns one big folder into separate zip files, each under the size limit you choose: 20 MB for Discord, 18 MB for email, 2 GB for Telegram, or your own.</p>
+    <a class="get" href="https://github.com/Anomo1/ZipSplitter/releases/latest/download/ZipSplitter.exe">Download for Windows</a>
+    <p class="under">10 MB, one file, nothing to install. Windows 10 and 11. Open source.</p>
+  </div>
+</header>
+<div class="seam" aria-hidden="true"></div>
+<main>
+  <section>
+    <div class="wrap demo">
+      <img class="show" src="demo.gif" width="784" height="584" alt="A folder is dropped in, the plan appears, and bars fill up while 66 zips for Discord are made">
+      <ol>
+        <li><strong>Drop your folder</strong>You see the zips before anything is made.</li>
+        <li><strong>Pick where it goes</strong>Discord, email, Telegram, or your own size.</li>
+        <li><strong>Press the button</strong>1.4 GB takes a few seconds on a fast PC.</li>
+      </ol>
+    </div>
+  </section>
+  <section>
+    <div class="wrap count">
+      <div>
+        <h2>How many zips will it be?</h2>
+        <label for="size">My folder, in GB</label>
+        <input id="size" type="number" min="0.1" step="0.1" value="10" inputmode="decimal">
+        <label for="where">Where it goes</label>
+        <select id="where">
+          <option value="20">Discord, 20 MB</option>
+          <option value="18">Email, 18 MB</option>
+          <option value="2000" selected>Telegram or WhatsApp, 2 GB</option>
+        </select>
+      </div>
+      <div>
+        <output id="answer" for="size where">5 zips</output>
+        <div class="bars" id="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        <p style="margin-top:16px">For photos and videos. Text and documents shrink, so they need fewer.</p>
+      </div>
+    </div>
+  </section>
+  <section>
+    <div class="wrap">
+      <h2>Separate zips or a split archive?</h2>
+      <div class="table" tabindex="0" role="region" aria-label="Comparison">
+      <table>
+        <thead><tr><th></th><th>ZipSplitter</th><th>7-Zip or WinRAR volumes</th><th>zipsplit (Info-ZIP)</th></tr></thead>
+        <tbody>
+          <tr><th>Each zip opens by itself</th><td>Yes</td><td>No, it needs the other pieces</td><td>Yes</td></tr>
+          <tr><th>One piece goes missing</th><td>You lose what was in it</td><td>You usually cannot unpack the set</td><td>You lose what was in it</td></tr>
+          <tr><th>A file bigger than the limit</th><td>Cut, and joined again later</td><td>Cut</td><td>Not possible</td></tr>
+          <tr><th>The receiver needs</th><td>Anything that opens zips</td><td>7-Zip, WinRAR or similar</td><td>Anything that opens zips</td></tr>
+          <tr><th>You use it with</th><td>A window, or commands</td><td>A window, or commands</td><td>Commands, on a finished zip up to 2 GB</td></tr>
+          <tr><th>Best for</th><td>Sharing folders through apps with a limit</td><td>Strong compression and encryption</td><td>Scripts on Linux</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+  </section>
+  <section>
+    <div class="wrap">
+      <h2>Questions</h2>
+      <h3>How do I split a folder into several zip files with a maximum size?</h3>
+      <p>Open ZipSplitter, drop the folder in, choose the largest size a zip may have, and press the button. It makes as few zips as possible and none of them is over that size. It is free and runs on Windows without installing anything.</p>
+      <h3>How do I send a big folder on Discord?</h3>
+      <p>Discord allows 20 MB per file on a free account. Choose Discord in ZipSplitter, and every zip stays under 20 MB. Upload them, and your friends can open each one on its own. With Nitro, type your own limit instead.</p>
+      <h3>How do I email a folder that is too big?</h3>
+      <p>Choose Email. The zips stay under 18 MB, because Gmail's limit of 25 MB counts the file after it has grown by about a third for mailing. Send one zip per email.</p>
+      <h3>What if one file is bigger than the limit?</h3>
+      <p>ZipSplitter cuts it into parts and spreads them over the zips. The receiver clicks “Put a set back together”, or follows the note that is included and joins the parts with 7-Zip or one command. Every byte is checked.</p>
+      <h3>How is this different from a split archive in 7-Zip or WinRAR?</h3>
+      <p>A split archive (.zip.001, .part1.rar) is one archive in pieces. As a rule, nobody can unpack it until they have every piece. ZipSplitter makes separate, normal zips. Each one opens by itself, so a missing zip costs you only the files inside it.</p>
+      <h3>Is it safe and private?</h3>
+      <p>Everything happens on your own computer. There is no account, no upload and no tracking. The code is open, and GitHub builds every release from that code. Windows may warn about an unknown publisher, because the app is not signed.</p>
+      <h3>Does it work on Mac and Linux?</h3>
+      <p>Yes, with Python 3.10 or newer: <code>pip install git+https://github.com/Anomo1/ZipSplitter</code>. The ready-made download is for Windows 10 and 11.</p>
+    </div>
+  </section>
+</main>
+<footer>
+  <div class="wrap">
+    <a class="get" href="https://github.com/Anomo1/ZipSplitter/releases/latest/download/ZipSplitter.exe">Download for Windows</a>
+    <p>Free and open source under Apache 2.0. Made by <a href="https://github.com/Anomo1">Anomo</a>. <a href="https://github.com/Anomo1/ZipSplitter/issues">Report a problem</a>. Version 0.2.0, December 2026.</p>
+  </div>
+</footer>
+<script>
+const size = document.getElementById("size"), where = document.getElementById("where");
+function count() {
+  const exact = size.valueAsNumber * 1000 / where.value, zips = Math.ceil(exact - 1e-9);
+  const good = size.validity.valid && zips > 0;
+  document.getElementById("answer").textContent = !good ? "Type a size" : zips.toLocaleString("en") + (zips === 1 ? " zip" : " zips");
+  const shown = good ? Math.min(zips, 8) : 0;
+  document.getElementById("bars").replaceChildren(...Array.from({ length: shown }, (_, n) => {
+    const bar = document.createElement("i");
+    if (n === zips - 1) bar.style.setProperty("--full", (exact - n) * 100 + "%");
+    return bar;
+  }));
+}
+size.addEventListener("input", count);
+where.addEventListener("input", count);
+</script>
+</body>
+</html>

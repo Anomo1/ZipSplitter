@@ -15,7 +15,7 @@ Where things are:
 - `zipsplitter/pack.py`: planning and writing the zips
 - `zipsplitter/join.py`: putting a set back together
 - `zipsplitter/app.py`: the window. `__main__.py`: the command line
-- `docs/`: the pictures in the README. Retake them when the window changes.
+- `docs/`: the website (GitHub Pages serves this folder at anomo1.github.io/ZipSplitter) and the pictures in the README. Retake them when the window changes. The version and size limits are also in `docs/index.html`.
 
 Traps:
 - `pack.py` writes the zip container itself, because `zipfile` cannot append data that other threads compressed. Change it only with the tests open.

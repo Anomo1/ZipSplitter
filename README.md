@@ -4,7 +4,7 @@
 
 # ZipSplitter
 
-**Turns one big folder into zips that all fit the size limit of wherever you send them.**
+**Splits a big folder into separate zip files that each stay under a size limit:<br>20 MB for Discord, 18 MB for email, 2 GB for Telegram, or your own.**
 
 [![Tests](https://github.com/Anomo1/ZipSplitter/actions/workflows/test.yml/badge.svg)](https://github.com/Anomo1/ZipSplitter/actions/workflows/test.yml)
 [![Latest release](https://img.shields.io/github/v/release/Anomo1/ZipSplitter?color=12352d)](https://github.com/Anomo1/ZipSplitter/releases/latest)
@@ -12,7 +12,7 @@
 
 ### [Download for Windows](https://github.com/Anomo1/ZipSplitter/releases/latest/download/ZipSplitter.exe)
 
-One file, nothing to install. Windows 10 and 11.
+Free, one file, nothing to install. Windows 10 and 11. [Website](https://anomo1.github.io/ZipSplitter/)
 
 <img src="docs/demo.gif" width="785" alt="A folder is dropped in, the plan appears, and the bars fill up while the zips are made">
 
@@ -22,7 +22,7 @@ One file, nothing to install. Windows 10 and 11.
 
 ## Why
 
-Discord takes 20 MB, email about 18, Telegram 2 GB. Your holiday folder is 10 GB. Sorting files into zips by hand is an evening gone, and the "split archive" of other programs gives pieces that are useless until somebody has all of them and the right program.
+Discord takes 20 MB, email about 18, Telegram 2 GB. Your holiday folder is 10 GB. Sorting files into zips by hand is an evening gone, and the "split archive" of other programs gives pieces that are mostly useless until somebody has all of them and the right program.
 
 ZipSplitter makes normal zips. Each one opens by itself, on anything.
 
@@ -60,6 +60,15 @@ You only need this when a file was cut. Otherwise, just unpack the zips.
 
 1 MB is 1,000,000 bytes here. Windows counts in 1,048,576, so it shows slightly smaller numbers. The zips fit either way.
 
+## Compared with other ways
+
+| | ZipSplitter | 7-Zip or WinRAR volumes | zipsplit (Info-ZIP) |
+|---|---|---|---|
+| Each zip opens by itself | Yes | No, it needs the other pieces | Yes |
+| A file bigger than the limit | Cut, and joined again later | Cut | Not possible |
+| The receiver needs | Anything that opens zips | 7-Zip, WinRAR or similar | Anything that opens zips |
+| Best for | Sharing folders through apps with a limit | Strong compression and encryption | Scripts, with zips up to 2 GB |
+
 ## Speed
 
 The same folder (6,287 files, 1.4 GB, limit 50 MB) on the same PC with 16 threads:
@@ -85,6 +94,10 @@ zipsplitter --help
 ```
 
 ## Questions
+
+**How do I split a folder into several zip files with a maximum size?** Drop the folder into ZipSplitter, pick the size, press the button. You get as few zips as possible, none over that size.
+
+**How do I send a big folder on Discord?** Pick *Discord*. Every zip stays under the 20 MB that free accounts may upload, and your friends can open each one on its own.
 
 **Windows says it protected my PC.** The exe is not signed, because a certificate costs money every year. Choose *More info*, then *Run anyway*. Every release is [built by GitHub](.github/workflows/release.yml) from the source you see here, and comes with a SHA-256 checksum.
 

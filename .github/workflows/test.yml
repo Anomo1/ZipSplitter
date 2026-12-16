@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install pytest ruff mypy
+      - run: python -m pip install pytest ruff mypy tkinterdnd2
       - run: ruff check .
       - run: ruff format --check .
       - run: mypy
