@@ -1,0 +1,38 @@
+# Push a tag like v0.2.0 to build the exe from that exact source and publish it.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install pytest pyinstaller tkinterdnd2
+      - name: The tag has to match the version in the code
+        run: test "$GITHUB_REF_NAME" = "v$(python -c 'import zipsplitter; print(zipsplitter.__version__)')"
+      - run: python -m pytest -q
+      - run: python tools/build.py
+      - name: Split a folder with the new exe
+        run: |
+          mkdir -p "$RUNNER_TEMP/try" && head -c 3000000 /dev/urandom > "$RUNNER_TEMP/try/film.mp4"
+          dist/ZipSplitter.exe "$RUNNER_TEMP/try" --size "1 MB" --to "$RUNNER_TEMP/out"
+          dist/ZipSplitter.exe --join "$RUNNER_TEMP/out/try zips" --to "$RUNNER_TEMP/back"
+          cmp "$RUNNER_TEMP/try/film.mp4" "$RUNNER_TEMP/back/try/film.mp4"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum ZipSplitter.exe > ZipSplitter.exe.sha256)
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="## $version " 'index($0, v) == 1 {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/ZipSplitter.exe dist/ZipSplitter.exe.sha256 \
+            --title "ZipSplitter $version" --notes-file notes.md

@@ -1,0 +1,35 @@
+name: Something is broken
+description: A crash, a wrong zip, or something confusing
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: If there is a message on screen, copy it here or add a screenshot.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can I make it happen too?
+      placeholder: |
+        1. Drop a folder with ...
+        2. Pick 20 MB
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Right-click ZipSplitter.exe, Properties, Details. Or run `zipsplitter --version`.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Windows 11
+    validations:
+      required: true
