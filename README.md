@@ -16,7 +16,7 @@ Free, one file, nothing to install. Windows 10 and 11. [Website](https://anomo1.
 
 <img src="docs/demo.gif" width="785" alt="A folder is dropped in, the plan appears, and the bars fill up while the zips are made">
 
-<sub>Real speed: 6,287 files, 1.4 GB, packed for Discord.</sub>
+<sub>Recorded in real time: 6,287 files, 1.4 GB, packed for Discord.</sub>
 
 </div>
 

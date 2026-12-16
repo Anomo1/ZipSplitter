@@ -53,12 +53,12 @@ class JoinResult:
 
 @dataclass(slots=True)
 class _Target:
-    """A cut file that gets its parts written back at their positions."""
+    """A cut file and its parts."""
 
     path: str
     size: int
     mtime: float
-    pieces: list[tuple[int, int]] = field(default_factory=list)  # (position, length)
+    pieces: list[tuple[int, str, zipfile.ZipInfo]] = field(default_factory=list)  # (position, zip, part)
 
 
 class Joiner:
@@ -100,21 +100,16 @@ class Joiner:
             created = True
             for target in targets.values():
                 target.path = os.path.join(temp, target.path)
-                os.makedirs(os.path.dirname(target.path), exist_ok=True)
-                with open(target.path, "xb") as f:
-                    f.truncate(target.size)
 
             with ThreadPoolExecutor(min(8, os.cpu_count() or 4)) as pool:
-                work = [pool.submit(self._extract, path, members[path], temp, targets) for path in zips]
+                work = [pool.submit(self._extract, path, members[path], temp) for path in zips]
+                work += [pool.submit(self._rebuild, target) for target in targets.values()]
                 try:
                     for future in work:
                         future.result()
                 except BaseException:
                     self._cancel.set()
                     raise
-            for target in targets.values():
-                self._mark(target.path)
-                os.utime(target.path, (target.mtime, target.mtime))
             folder = move_into_place(os.path.join(temp, root), self.output, root)
         except DAMAGE as error:
             raise ZipSplitterError(f"One of the zips is damaged. Download it again. ({error})") from error
@@ -126,7 +121,7 @@ class Joiner:
         finally:
             if created:
                 shutil.rmtree(temp, ignore_errors=True)
-        files = sum(len(m) for m in members.values()) - sum(len(t.pieces) for t in targets.values())
+        files = sum(len(m) for m in members.values())
         return JoinResult(
             folder,
             files + len(targets),
@@ -210,9 +205,9 @@ class Joiner:
                         # Never written by ZipSplitter. The other methods also unpack without a memory limit.
                         raise ZipSplitterError(f"{info.filename} is packed in a way ZipSplitter does not use.")
                     roots.add(parts[0])
-                    members[path].append(info)
                     self.total_bytes += info.file_size
                     if "id" not in note:
+                        members[path].append(info)
                         continue
                     base, at, size = note.get("of"), note.get("at"), note.get("size")
                     if not (isinstance(base, str) and isinstance(at, int) and isinstance(size, int)):
@@ -221,46 +216,54 @@ class Joiner:
                         str(note["id"]),
                         _Target(os.path.join(*parts[:-1], _safe_parts(base)[-1]), size, _mtime(info)),
                     )
-                    target.pieces.append((at, info.file_size))
+                    target.pieces.append((at, path, info))
         for target in targets.values():
             position = 0
-            for at, length in sorted(target.pieces):
+            target.pieces.sort(key=lambda piece: piece[0])
+            for at, _, info in target.pieces:
                 if at != position:
                     position = -1
                     break
-                position += length
+                position += info.file_size
             if position != target.size or len(target.pieces) < 2:
                 raise ZipSplitterError(f"Parts of {os.path.basename(target.path)} are missing.")
         if len(roots) != 1:
             raise ZipSplitterError("These zips do not hold one folder, so they cannot be put together.")
         return members, targets, roots.pop()
 
-    def _extract(self, path: str, infos: list[zipfile.ZipInfo], temp: str, targets: dict[str, _Target]) -> None:
+    def _extract(self, path: str, infos: list[zipfile.ZipInfo], temp: str) -> None:
         with zipfile.ZipFile(path) as z:
             for info in infos:
+                place = os.path.join(temp, *_safe_parts(info.filename))
+                if info.is_dir():
+                    os.makedirs(place, exist_ok=True)
+                    continue
+                os.makedirs(os.path.dirname(place), exist_ok=True)
+                with open(place, "xb") as out:
+                    self._copy(z, info, out)
+                self._mark(place)
+                os.utime(place, (_mtime(info),) * 2)
+                if os.name != "nt" and (mode := info.external_attr >> 16 & 0o777):
+                    os.chmod(place, mode | 0o600)
+
+    def _rebuild(self, target: _Target) -> None:
+        # Front to back. Writing the parts side by side makes a disk fill every gap with zeros first.
+        os.makedirs(os.path.dirname(target.path), exist_ok=True)
+        with open(target.path, "xb") as out:
+            for _, path, info in target.pieces:
+                with zipfile.ZipFile(path) as z:
+                    self._copy(z, info, out)
+        self._mark(target.path)
+        os.utime(target.path, (target.mtime, target.mtime))
+
+    def _copy(self, z: zipfile.ZipFile, info: zipfile.ZipInfo, out: IO[bytes]) -> None:
+        self._check()
+        self.current = info.filename
+        with z.open(info) as source:
+            while data := source.read(1 << 20):
                 self._check()
-                self.current = info.filename
-                note = _note(info.comment)
-                if "id" in note:
-                    out: IO[bytes] = open(targets[str(note["id"])].path, "r+b")
-                    out.seek(note["at"])
-                else:
-                    place = os.path.join(temp, *_safe_parts(info.filename))
-                    if info.is_dir():
-                        os.makedirs(place, exist_ok=True)
-                        continue
-                    os.makedirs(os.path.dirname(place), exist_ok=True)
-                    out = open(place, "xb")
-                with out, z.open(info) as source:
-                    while data := source.read(1 << 20):
-                        self._check()
-                        out.write(data)
-                        self.done_bytes += len(data)
-                if "id" not in note:
-                    self._mark(place)
-                    os.utime(place, (_mtime(info),) * 2)
-                    if os.name != "nt" and (mode := info.external_attr >> 16 & 0o777):
-                        os.chmod(place, mode | 0o600)
+                out.write(data)
+                self.done_bytes += len(data)
 
 
 def _from_internet(path: str) -> bool:
