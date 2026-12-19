@@ -652,7 +652,7 @@ class Packer:
             os.makedirs(self.output, exist_ok=True)
             if archives:
                 problems = self._unpack(archives)
-                self.skipped += problems
+                self.skipped = list(dict.fromkeys(self.skipped + problems))  # listed once, also if seen twice
                 self.total_bytes = self.plan.raw_bytes
                 if not self.plan.jobs:
                     raise ZipSplitterError("There are no files to zip.")

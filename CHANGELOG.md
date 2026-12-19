@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 (2026-12-19)
+
+### Fixed
+- A link inside an archive was listed twice as left out.
+
 ## 0.3.0 (2026-12-19)
 
 ### New

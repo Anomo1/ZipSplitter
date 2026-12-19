@@ -531,7 +531,7 @@ def test_7z_and_rar_go_in(tmp_path: Path, name: str) -> None:
     assert back and all(isinstance(v, bytes) or v is None for v in back.values())
     if name == "rar.rar":
         assert back["test.txt"] == back["testdir/test.txt"] == b"test text document\r\n"
-        assert ("rar/testlink", "a link") in result.skipped
+        assert result.skipped.count(("rar/testlink", "a link")) == 1
 
 
 def test_a_mix_of_everything(tmp_path: Path) -> None:
