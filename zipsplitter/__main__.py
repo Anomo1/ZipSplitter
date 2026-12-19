@@ -9,16 +9,19 @@ import threading
 import time
 
 from . import __version__
-from .files import KINDS, Cancelled, ZipSplitterError, format_size, parse_size, scan
+from .files import KINDS, Cancelled, ZipSplitterError, format_size, parse_size
 from .join import Joiner
 from .pack import ORDERS, Packer, make_plan
+from .sources import scan_sources
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="zipsplitter", description="Split a folder into zips that all fit a size limit."
+        prog="zipsplitter", description="Split folders, files or archives into zips that all fit a size limit."
     )
-    parser.add_argument("folder", nargs="?", help="folder to split")
+    parser.add_argument(
+        "sources", nargs="*", metavar="SOURCE", help="folders, files or archives (.zip, .7z, .rar, .tar.gz)"
+    )
     parser.add_argument("--size", help="largest zip, like '20 MB' or '2 GB'")
     parser.add_argument("--to", metavar="DIR", help="where the result goes (default: next to the source)")
     parser.add_argument("--order", choices=[o.lower() for o in ORDERS], default="fewest zips")
@@ -57,10 +60,10 @@ def _command_line(args: argparse.Namespace) -> None:
     limit = parse_size(args.size)
     if not limit:
         raise ZipSplitterError(f"'{args.size}' is not a size. Try '20 MB' or '2 GB'.")
-    if not args.folder:
-        raise ZipSplitterError("Which folder? Add its path.")
+    if not args.sources:
+        raise ZipSplitterError("What should be zipped? Add a folder, file or archive.")
     started = time.perf_counter()
-    found = scan(args.folder, args.exclude.split(","), args.only and args.only.capitalize())
+    found = scan_sources(args.sources, args.exclude.split(","), args.only and args.only.capitalize())
     plan = make_plan(found, limit, args.order.capitalize())
     result = _run_with_progress(Packer(plan, args.to or os.path.dirname(found.root)))
     for path, size in zip(result.zips, result.sizes, strict=True):
@@ -75,7 +78,7 @@ def main() -> int:
     if not (args.size or args.join):
         from .app import start
 
-        start(args.folder)
+        start(args.sources)
         return 0
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):

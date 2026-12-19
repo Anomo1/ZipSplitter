@@ -16,11 +16,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import IO, Any
 
-from .files import Cancelled, ZipSplitterError, describe_error, format_size, long_path, move_into_place
+from .files import Cancelled, ZipSplitterError, describe_error, format_size, long_path, move_into_place, safe_parts
 
 # Everything the zip library is known to raise on a broken or hostile zip.
 DAMAGE = (zipfile.BadZipFile, zlib.error, struct.error, EOFError, RuntimeError, ValueError, OverflowError)
-_RESERVED = re.compile(r"(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?")
 
 
 def _note(comment: bytes) -> dict[str, Any]:
@@ -30,17 +29,6 @@ def _note(comment: bytes) -> dict[str, Any]:
     except (ValueError, RecursionError):
         return {}
     return note if isinstance(note, dict) and "zipsplitter" in note else {}
-
-
-def _safe_parts(name: str) -> list[str]:
-    """Path inside the new folder. Zips come from other people, so nothing may climb out."""
-    parts = name.replace("\\", "/").strip("/").split("/")
-    if len(parts) > 100 or any(part in ("", ".", "..") or "\0" in part for part in parts):
-        raise ZipSplitterError(f"These zips contain an unsafe file name: {name}")
-    if os.name == "nt":
-        parts = [re.sub(r'[<>:"|?*\x00-\x1f]', "_", part).rstrip(" .") or "_" for part in parts]
-        parts = ["_" + part if _RESERVED.fullmatch(part) else part for part in parts]
-    return parts
 
 
 @dataclass(slots=True)
@@ -198,7 +186,7 @@ class Joiner:
                     note = _note(info.comment)
                     if note.get("zipsplitter") == "note":
                         continue
-                    parts = _safe_parts(info.filename)
+                    parts = safe_parts(info.filename)
                     if len(parts) == 1 and not info.is_dir():
                         raise ZipSplitterError("These zips do not hold one folder, so they cannot be put together.")
                     if info.flag_bits & 1 or info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
@@ -214,7 +202,7 @@ class Joiner:
                         raise ZipSplitterError(f"The part {info.filename} has a damaged label.")
                     target = targets.setdefault(
                         str(note["id"]),
-                        _Target(os.path.join(*parts[:-1], _safe_parts(base)[-1]), size, _mtime(info)),
+                        _Target(os.path.join(*parts[:-1], safe_parts(base)[-1]), size, _mtime(info)),
                     )
                     target.pieces.append((at, path, info))
         for target in targets.values():
@@ -234,7 +222,7 @@ class Joiner:
     def _extract(self, path: str, infos: list[zipfile.ZipInfo], temp: str) -> None:
         with zipfile.ZipFile(path) as z:
             for info in infos:
-                place = os.path.join(temp, *_safe_parts(info.filename))
+                place = os.path.join(temp, *safe_parts(info.filename))
                 if info.is_dir():
                     os.makedirs(place, exist_ok=True)
                     continue

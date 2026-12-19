@@ -90,6 +90,20 @@ def move_into_place(source: str, folder: str, name: str) -> str:
     raise AssertionError
 
 
+_RESERVED = re.compile(r"(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?")
+
+
+def safe_parts(name: str) -> list[str]:
+    """A path from someone else's archive, made safe: nothing may climb out of the folder it goes into."""
+    parts = [part for part in name.replace("\\", "/").split("/") if part not in ("", ".")]
+    if not parts or len(parts) > 100 or any(part == ".." or "\0" in part for part in parts):
+        raise ZipSplitterError(f"These zips contain an unsafe file name: {name}")
+    if os.name == "nt":
+        parts = [re.sub(r'[<>:"|?*\x00-\x1f]', "_", part).rstrip(" .") or "_" for part in parts]
+        parts = ["_" + part if _RESERVED.fullmatch(part) else part for part in parts]
+    return parts
+
+
 def describe_error(error: OSError) -> str:
     if isinstance(error, FileNotFoundError):
         return "it is gone"
@@ -106,6 +120,8 @@ class Item:
     mtime: float
     mode: int
     is_dir: bool = False
+    packed: int = -1  # size inside the archive it comes from
+    inside: str = ""  # its name in that archive (path is then the archive), "" for a normal file
 
     @property
     def extension(self) -> str:
@@ -120,9 +136,11 @@ class Scan:
     skipped: list[tuple[str, str]] = field(default_factory=list)  # (name, reason)
     exclude: tuple[str, ...] = ()
     kind: str | None = None
+    sources: tuple[str, ...] = ()  # what was dropped in: folders, files, archives
+    archive_bytes: dict[str, int] = field(default_factory=dict)  # everything in each archive
 
 
-def _excluder(patterns: Iterable[str]) -> Callable[[str], bool]:
+def excluder(patterns: Iterable[str]) -> Callable[[str], bool]:
     exact: set[str] = set()
     extensions: set[str] = set()
     globs: list[str] = []
@@ -144,22 +162,18 @@ def _excluder(patterns: Iterable[str]) -> Callable[[str], bool]:
     return excluded
 
 
-def scan(
-    folder: str,
-    exclude: Iterable[str] = (),
-    kind: str | None = None,
-    cancelled: Callable[[], bool] = lambda: False,
-) -> Scan:
-    """Read a folder. Excluded names also prune whole folders, like node_modules."""
-    folder = os.path.abspath(folder)
-    if not os.path.isdir(folder):
-        raise ZipSplitterError("That folder does not exist.")
-    name = os.path.basename(folder) or re.sub(r"\W+", "", folder) + " drive"
-    exclude = tuple(exclude)
-    result = Scan(folder, name, exclude=exclude, kind=kind)
-    excluded = _excluder(exclude)
-    wanted = KINDS[kind] if kind else None
-    pending = [(long_path(folder), name)]
+def walk(
+    result: Scan,
+    start: str,
+    rel: str,
+    excluded: Callable[[str], bool],
+    wanted: frozenset[str] | None,
+    cancelled: Callable[[], bool],
+    follow_file_links: bool = True,
+) -> None:
+    """Add a folder and everything under it to `result`, inside the set as `rel`.
+    Excluded names also prune whole folders, like node_modules."""
+    pending = [(start, rel)]
     while pending:
         path, rel = pending.pop()
         if cancelled():
@@ -188,6 +202,10 @@ def scan(
                     continue
                 if wanted and os.path.splitext(entry.name)[1].lower() not in wanted:
                     continue
+                if not follow_file_links and entry.is_symlink():
+                    # From an archive: a link could point at any file on this computer.
+                    result.skipped.append((entry_rel, "a link"))
+                    continue
                 info = entry.stat()
                 if stat.S_ISREG(info.st_mode):
                     result.items.append(Item(entry.path, entry_rel, info.st_size, info.st_mtime, info.st_mode))
@@ -195,4 +213,20 @@ def scan(
                     result.skipped.append((entry_rel, "not a regular file"))
             except OSError as error:
                 result.skipped.append((entry_rel, describe_error(error)))
+
+
+def scan(
+    folder: str,
+    exclude: Iterable[str] = (),
+    kind: str | None = None,
+    cancelled: Callable[[], bool] = lambda: False,
+) -> Scan:
+    """Read one folder."""
+    folder = os.path.abspath(folder)
+    if not os.path.isdir(folder):
+        raise ZipSplitterError("That folder does not exist.")
+    name = os.path.basename(folder) or re.sub(r"\W+", "", folder) + " drive"
+    exclude = tuple(exclude)
+    result = Scan(folder, name, exclude=exclude, kind=kind, sources=(folder,))
+    walk(result, long_path(folder), name, excluder(exclude), KINDS[kind] if kind else None, cancelled)
     return result

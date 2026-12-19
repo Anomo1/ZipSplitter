@@ -35,8 +35,8 @@ from .files import (
     is_inside,
     long_path,
     move_into_place,
-    scan,
 )
+from .sources import NEEDS_BSDTAR, archive_ending, scan_sources, unpack
 
 ORDERS = {
     "Fewest zips": None,
@@ -341,7 +341,7 @@ def make_plan(
     probes: dict[int, Item] = {}
     per_type: dict[str, list[Item]] = {}
     for item in scan.items:
-        if item.is_dir or not item.size or item.extension in ALREADY_PACKED:
+        if item.inside or item.is_dir or not item.size or item.extension in ALREADY_PACKED:
             continue
         if item.size > SMALL:
             probes[id(item)] = item
@@ -363,7 +363,10 @@ def make_plan(
 
     jobs = []
     for item in scan.items:
-        if item.is_dir or not item.size or item.extension in ALREADY_PACKED:
+        if item.inside and not (item.is_dir or item.extension in ALREADY_PACKED) and item.packed < item.size * 0.97:
+            # Still inside an archive: its own compression is the best guess, with a little room for ours.
+            jobs.append(Job(item, DEFLATED, min(item.size, int(item.packed * 1.04) + 64)))
+        elif item.is_dir or not item.size or item.extension in ALREADY_PACKED or item.inside:
             jobs.append(Job(item, STORED, item.size))
         elif item.size > SMALL:
             r = ratio[id(item)]
@@ -397,7 +400,8 @@ def make_plan(
             if left <= 0:
                 break
             box = shelf.new()
-    return Plan(scan, limit, order, jobs, shelf.boxes, all(job.method == STORED for job in jobs))
+    exact = all(job.method == STORED and not job.item.inside for job in jobs)
+    return Plan(scan, limit, order, jobs, shelf.boxes, exact)
 
 
 # --- Writing ---
@@ -562,6 +566,7 @@ class Packer:
         self._cancel = threading.Event()
         self._folder = ""
         self._taken: set[str] = set()
+        self.phase = "packing"  # or "unpacking", while archives are opened first
 
     def cancel(self) -> None:
         self._cancel.set()
@@ -574,35 +579,83 @@ class Packer:
         path = os.path.join(self._folder, f"{len(self.shelf.boxes) + 1}.part")
         return ZipBox(self.plan.limit, path)
 
-    def _look_again(self) -> None:
+    def _look_again(self, unpacked: dict[str, str] | None = None) -> None:
         """Files may have come, gone or changed since the plan was shown."""
         old = self.plan
-        found = scan(old.scan.root, old.scan.exclude, old.scan.kind, self._cancel.is_set)
+        sources = old.scan.sources or (old.scan.root,)
+        found = scan_sources(sources, old.scan.exclude, old.scan.kind, self._cancel.is_set, unpacked)
         self.plan = make_plan(found, old.limit, old.order, self._cancel.is_set)
         self.total_bytes = self.plan.raw_bytes
         self.skipped = list(found.skipped)
 
+    def _unpack(self, archives: list[str]) -> list[tuple[str, str]]:
+        """Open the archives next to the output, then plan with their real files."""
+        self.phase = "unpacking"
+        keep: dict[str, set[str]] = {}
+        for job in self.plan.jobs:
+            if job.item.inside:
+                keep.setdefault(job.item.path, set()).add(job.item.inside)
+        # .7z and .rar always come out whole, zip and tar only with what the plan keeps.
+        self.total_bytes = sum(
+            self.plan.scan.archive_bytes.get(a, 0)
+            if archive_ending(a) in NEEDS_BSDTAR or "*" in keep.get(a, ())
+            else sum(job.item.size for job in self.plan.jobs if job.item.path == a and job.item.inside)
+            for a in archives
+        )
+        free = shutil.disk_usage(self.output).free
+        if free < self.total_bytes + self.plan.zip_bytes:
+            raise ZipSplitterError(
+                f"Not enough space: unpacking and zipping need {format_size(self.total_bytes + self.plan.zip_bytes)} "
+                f"and only {format_size(free)} is free there."
+            )
+        self._unpacked = long_path(os.path.join(self.output, f".zipsplitter-unpack-{secrets.token_hex(6)}"))
+        os.mkdir(self._unpacked)
+        folders, problems = {}, []
+
+        def progress(count: int) -> None:
+            self.done_bytes += count
+
+        for number, archive in enumerate(archives):
+            self.current = os.path.basename(archive)
+            folders[archive] = os.path.join(self._unpacked, str(number))
+            os.mkdir(folders[archive])
+            wanted = keep.get(archive, set())
+            problems += unpack(
+                archive, folders[archive], self._cancel.is_set, progress, None if "*" in wanted else wanted
+            )
+        self._look_again(folders)
+        self.phase, self.done_bytes = "packing", 0
+        return problems
+
     def run(self, look_again: bool = False) -> Result:
         started = time.perf_counter()
-        if look_again:
+        archives = [s for s in self.plan.scan.sources if archive_ending(s) and not os.path.isdir(s)]
+        self._unpacked = ""
+        try:
+            return self._run(look_again, archives, started)
+        finally:
+            if self._unpacked:
+                shutil.rmtree(self._unpacked, ignore_errors=True)
+
+    def _run(self, look_again: bool, archives: list[str], started: float) -> Result:
+        if look_again and not archives:
             self._look_again()
-        # Names that a cut file may not use for its parts: "film.mp4" when film.mp4.002 exists.
-        for job in self.plan.jobs:
-            lower = job.item.name.lower()
-            self._taken.add(lower)
-            stem, _, ending = lower.rpartition(".")
-            if ending.isdigit():
-                self._taken.add(stem + ".#")
-        name = self.plan.scan.name
         if not self.plan.jobs:
             raise ZipSplitterError("There are no files to zip.")
-        if is_inside(self.output, self.plan.scan.root):
-            raise ZipSplitterError(
-                "Save the zips outside the folder you are splitting, or they would end up inside themselves."
-            )
+        for source in self.plan.scan.sources or (self.plan.scan.root,):
+            if os.path.isdir(source) and is_inside(self.output, source):
+                raise ZipSplitterError(
+                    "Save the zips outside the folder you are splitting, or they would end up inside themselves."
+                )
         created = False
         try:
             os.makedirs(self.output, exist_ok=True)
+            if archives:
+                problems = self._unpack(archives)
+                self.skipped += problems
+                self.total_bytes = self.plan.raw_bytes
+                if not self.plan.jobs:
+                    raise ZipSplitterError("There are no files to zip.")
             free = shutil.disk_usage(self.output).free
             if free < self.plan.zip_bytes:
                 raise ZipSplitterError(
@@ -613,6 +666,7 @@ class Packer:
             os.mkdir(self._folder)
             created = True
             self._write_all()
+            name = self.plan.scan.name
             zips, sizes = self._seal(name)
             folder = move_into_place(self._folder, self.output, f"{name} zips")
             created = False
@@ -664,6 +718,13 @@ class Packer:
     # Writing, on one thread
 
     def _write_all(self) -> None:
+        # Names that a cut file may not use for its parts: "film.mp4" when film.mp4.002 exists.
+        for job in self.plan.jobs:
+            lower = job.item.name.lower()
+            self._taken.add(lower)
+            stem, _, ending = lower.rpartition(".")
+            if ending.isdigit():
+                self._taken.add(stem + ".#")
         ahead = _ReadAhead(self.plan.jobs, self.plan.limit, self._check)
         try:
             for work in ahead:

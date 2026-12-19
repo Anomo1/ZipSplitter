@@ -4,7 +4,7 @@
 
 # ZipSplitter
 
-**Splits a big folder into separate zip files that each stay under a size limit:<br>20 MB for Discord, 18 MB for email, 2 GB for Telegram, or your own.**
+**Splits big folders, files and archives into separate zip files that each stay under a size limit:<br>20 MB for Discord, 18 MB for email, 2 GB for Telegram, or your own.**
 
 [![Tests](https://github.com/Anomo1/ZipSplitter/actions/workflows/test.yml/badge.svg)](https://github.com/Anomo1/ZipSplitter/actions/workflows/test.yml)
 [![Latest release](https://img.shields.io/github/v/release/Anomo1/ZipSplitter?color=12352d)](https://github.com/Anomo1/ZipSplitter/releases/latest)
@@ -28,6 +28,7 @@ ZipSplitter makes normal zips. Each one opens by itself, on anything.
 
 ## What it does
 
+- **Takes anything:** folders, single files, or archives (.zip, .7z, .rar, .tar.gz and more), alone or mixed. Archives are opened for you.
 - **No zip is ever over the limit.** Files are placed by their real compressed size, not a guess.
 - **As few zips as possible.** Small files fill the gaps that big ones leave.
 - **Cuts files that are bigger than the limit** and puts them back together with one click, with every byte checked.
@@ -39,7 +40,7 @@ ZipSplitter makes normal zips. Each one opens by itself, on anything.
 
 ## How to use it
 
-| 1. Drop a folder and pick a size | 2. Press the button |
+| 1. Drop folders, files or archives and pick a size | 2. Press the button |
 |---|---|
 | ![The plan: bars that show how full every zip will be](docs/plan.png) | ![The zips are ready](docs/done.png) |
 
@@ -87,7 +88,8 @@ Works on Windows, Mac and Linux with Python 3.10 or newer.
 pip install git+https://github.com/Anomo1/ZipSplitter
 
 zipsplitter                                        # opens the window
-zipsplitter "D:/Holiday" --size "20 MB"            # split
+zipsplitter "D:/Holiday" --size "20 MB"            # split a folder
+zipsplitter backup.7z film.mp4 --size "2 GB"        # or archives and files, mixed
 zipsplitter "D:/Project" --size "2 GB" --exclude "node_modules, *.tmp"
 zipsplitter --join "D:/Holiday zips"               # put it back together
 zipsplitter --help
@@ -96,6 +98,8 @@ zipsplitter --help
 ## Questions
 
 **How do I split a folder into several zip files with a maximum size?** Drop the folder into ZipSplitter, pick the size, press the button. You get as few zips as possible, none over that size.
+
+**Can I put in a .zip, .7z or .rar?** Yes. ZipSplitter opens it, and repacks what is inside into zips that fit. A 4 GB download.zip becomes 200 zips of 20 MB for Discord. It needs no extra program: .7z and .rar are read with the tar that comes with Windows 10 and 11.
 
 **How do I send a big folder on Discord?** Pick *Discord*. Every zip stays under the 20 MB that free accounts may upload, and your friends can open each one on its own.
 
@@ -109,7 +113,7 @@ zipsplitter --help
 
 ## How it works
 
-1. It reads the folder and compresses small samples, to tell what will shrink and to show you the plan.
+1. It reads the folders and files, lists what is inside archives, and compresses small samples, to tell what will shrink and to show you the plan.
 2. Every core compresses files at once. One writer puts each result in the first zip with room for it, big files first.
 3. A file that fits nowhere is cut where the zip is full. Each part remembers which file it belongs to and where, so file names do not matter later.
 4. The zips are written in a hidden folder, which gets its real name only when all of them are finished.

@@ -16,9 +16,10 @@ from tkinter import filedialog
 from tkinter import font as tkfont
 from typing import Any, Literal
 
-from .files import KINDS, Cancelled, ZipSplitterError, format_size, parse_size, scan
+from .files import KINDS, Cancelled, ZipSplitterError, format_size, parse_size
 from .join import Joiner, JoinResult
 from .pack import MIN_LIMIT, ORDERS, Box, Packer, Plan, Result, make_plan
+from .sources import archive_ending, is_set_zip, scan_sources
 
 # Spruce and frost, plus one strip of pink tape for the thing to look at.
 INK, INK_UP, INK_LINE = "#12352d", "#1d483e", "#5f897d"
@@ -422,12 +423,19 @@ class BoxList(tk.Canvas):
 class DropZone(tk.Canvas):
     """What fills the window before there is a folder."""
 
-    def __init__(self, parent: tk.Misc, look: Look, icon: tk.PhotoImage, choose: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        parent: tk.Misc,
+        look: Look,
+        icon: tk.PhotoImage,
+        choose_folder: Callable[[], None],
+        choose_files: Callable[[], None],
+    ) -> None:
         super().__init__(parent, bg=FROST, highlightthickness=0)
         self.look, self.icon = look, icon
         self.hot = False
         self.config(cursor="hand2")
-        self.bind("<Button-1>", lambda _: choose())
+        self.bind("<Button-1>", lambda _: choose_files() if "files" in self.gettags("current") else choose_folder())
         self.bind("<Configure>", lambda _: self.draw())
 
     def set_hot(self, hot: bool) -> None:
@@ -443,18 +451,23 @@ class DropZone(tk.Canvas):
             gap, gap, w - gap, h - gap, width=px(2), dash=(8, 6), outline=INK, fill=TAPE if self.hot else FROST
         )
         self.create_image(w / 2, middle - px(78), image=self.icon)
-        title = "Let go to add it" if self.hot else "Drop a folder here"
+        title = "Let go to add it" if self.hot else "Drop folders, files or archives"
         self.create_text(w / 2, middle + px(18), text=title, font=self.look.title, fill=INK)
         soft = INK if self.hot else ON_FROST_SOFT
-        hint = "or click to choose one. It comes out as zips that all fit."
+        hint = "or click to pick a folder. Archives are opened for you."
         self.create_text(w / 2, middle + px(48), text=hint, font=self.look.body, fill=soft)
+        link = self.create_text(
+            w / 2, middle + px(84), text="Choose files instead", font=self.look.strong, fill=INK, tags=("files",)
+        )
+        x0, _, x1, y1 = self.bbox(link)
+        self.create_line(x0, y1, x1, y1, fill=INK, width=px(1), tags=("files",))
 
 
 class App:
-    def __init__(self, root: tk.Tk, folder: str | None = None) -> None:
+    def __init__(self, root: tk.Tk, sources: Sequence[str] = ()) -> None:
         self.root = root
         self.look = look = Look(root)
-        self.folder = ""
+        self.sources: list[str] = []
         self.output = ""  # empty means next to the folder
         self.state = "empty"
         self.plan: Plan | None = None
@@ -487,8 +500,8 @@ class App:
         root.bind("<Escape>", lambda _: self.stop())
         self._show_state()
         self._pump()
-        if folder:
-            self.add(folder)
+        if sources:
+            self.add(*sources)
 
     # Building the window
 
@@ -533,7 +546,7 @@ class App:
             label.pack(side="left", fill="x", expand=True)
             return label, button
 
-        self.folder_label, self.folder_button = place("Folder", self.choose_folder)
+        self.folder_label, self.folder_button = place("From", self.choose_source)
         self.output_label, self.output_button = place("Save to", self.choose_output)
 
         tk.Label(side, text="Every zip stays under", font=look.small, bg=INK, fg=ON_INK_SOFT, anchor="w").pack(
@@ -587,7 +600,7 @@ class App:
         look, px = self.look, self.look.px
         self.main = tk.Frame(self.root, bg=FROST)
         self.main.pack(side="left", fill="both", expand=True)
-        self.drop = DropZone(self.main, look, self.icon_drop, self.choose_folder)
+        self.drop = DropZone(self.main, look, self.icon_drop, self.choose_folder, self.choose_files)
         self.work = tk.Frame(self.main, bg=FROST, padx=px(28), pady=px(22))
         self.headline = tk.Label(self.work, font=look.huge, bg=FROST, fg=INK, anchor="w", justify="left")
         self.headline.pack(fill="x")
@@ -671,23 +684,42 @@ class App:
     def add(self, *paths: str) -> None:
         if self.busy:
             return
-        if len(paths) == 1 and os.path.isdir(paths[0]):
-            self.folder = os.path.abspath(paths[0])
+        paths = tuple(p for p in paths if p)
+        if not paths:
+            return
+        missing = [p for p in paths if not os.path.exists(p)]
+        if missing:
+            self._problem("Not found", f"{os.path.basename(missing[0]) or missing[0]} does not exist any more.")
+        elif all(is_set_zip(p) for p in paths):
+            self.join(paths[0])  # zips made by ZipSplitter go back together
+        else:
+            self.sources = [os.path.abspath(p) for p in paths]
             self.list.reset()
             self.refresh()
-        elif paths and all(p.lower().endswith(".zip") and os.path.isfile(p) for p in paths):
-            self.join(paths[0])
-        elif len(paths) > 1:
-            self._problem("One folder at a time", "Put everything you want to send in one folder, then drop that.")
-        else:
-            self._problem("That is not a folder", "Drop a folder to split it, or a zip to put a set back together.")
 
     def choose_folder(self) -> None:
         if path := filedialog.askdirectory(parent=self.root, title="Folder to split", mustexist=True):
             self.add(path)
 
+    def choose_files(self) -> None:
+        kinds = [
+            ("Files and archives", "*.*"),
+            ("Archives", "*.zip *.7z *.rar *.tar *.tar.gz *.tgz *.tar.xz *.tar.bz2"),
+        ]
+        if paths := filedialog.askopenfilenames(parent=self.root, title="Files to split", filetypes=kinds):
+            self.add(*self.root.tk.splitlist(paths))
+
+    def choose_source(self) -> None:
+        """The Change button: a folder or files, picked from a small menu under it."""
+        menu = tk.Menu(self.root, tearoff=False, font=self.look.body, bg=WHITE, fg=INK, bd=0)
+        menu.config(activebackground=INK, activeforeground=WHITE)
+        menu.add_command(label="A folder", command=self.choose_folder)
+        menu.add_command(label="Files or archives", command=self.choose_files)
+        button = self.folder_button
+        menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
+
     def choose_output(self) -> None:
-        start = self.output or os.path.dirname(self.folder)
+        start = self._output()
         if path := filedialog.askdirectory(parent=self.root, title="Where the zips go", initialdir=start or None):
             self.output = os.path.abspath(path)
             self.changed()
@@ -701,7 +733,7 @@ class App:
 
     def changed(self) -> None:
         """A setting changed: plan again, after a short pause while typing."""
-        if self.busy or not self.folder:
+        if self.busy or not self.sources:
             return
         if self.delay:
             self.root.after_cancel(self.delay)
@@ -724,14 +756,16 @@ class App:
         if limit < MIN_LIMIT:
             self._problem("A bit more", f"The smallest size is {format_size(MIN_LIMIT)}.", "Make zips")
             return
-        folder, order = self.folder, self.order.get()
+        sources, order = list(self.sources), self.order.get()
         exclude = self.exclude.get().split(",")
         kind = None if self.kind.get() == EVERYTHING else self.kind.get()
 
         def stale() -> bool:
             return self.ticket != ticket
 
-        self._background(lambda: make_plan(scan(folder, exclude, kind, stale), limit, order, stale), self._planned)
+        self._background(
+            lambda: make_plan(scan_sources(sources, exclude, kind, stale), limit, order, stale), self._planned
+        )
         self.state = "looking"
         self._show_state()
 
@@ -740,7 +774,11 @@ class App:
             self._failed(answer)
             return
         if not answer.jobs:
-            what = "Nothing in there matches what you want to take." if self._filtered() else "That folder is empty."
+            what = (
+                "Nothing in there matches what you want to take."
+                if self._filtered()
+                else "There is nothing in there to zip."
+            )
             self._problem("No files", what)
             return
         self.plan = answer
@@ -808,7 +846,7 @@ class App:
     # What the user sees
 
     def _output(self) -> str:
-        return self.output or os.path.dirname(self.folder)
+        return self.output or (os.path.dirname(self.sources[0]) if self.sources else "")
 
     def _problem(self, title: str, text: str, blocked: str = "") -> None:
         """`blocked` names an action that has to wait until this is solved."""
@@ -822,9 +860,11 @@ class App:
     def _show_state(self) -> None:
         look, px, state = self.look, self.look.px, self.state
         room = px(318 - 40 - 78 - 78)
-        self.folder_label.config(
-            text=look.fit(look.body, os.path.basename(self.folder) or self.folder or "none yet", room)
-        )
+        first = self.sources[0] if self.sources else ""
+        what = os.path.basename(first) or first or "nothing yet"
+        if len(self.sources) > 1:
+            what = plural(len(self.sources), "item")
+        self.folder_label.config(text=look.fit(look.body, what, room))
         output = self._output()
         self.output_label.config(text=look.fit(look.body, os.path.basename(output) or output or "next to it", room))
         usable: Literal["disabled", "normal"] = "disabled" if self.busy else "normal"
@@ -856,7 +896,9 @@ class App:
         self._draw_progress(0)
         if state == "looking":
             self.headline.config(text="Looking")
-            self.detail.config(text="Reading the folder and testing how well it compresses.")
+            opening = any(archive_ending(s) for s in self.sources)
+            what = "Reading what is inside" if opening else "Reading the files and testing how well they compress."
+            self.detail.config(text=what + ("" if not opening else ", archives included."))
         elif state == "ready" and self.plan:
             self._show_plan(self.plan)
         elif state == "done":
@@ -904,7 +946,8 @@ class App:
         assert job
         share = min(1.0, job.done_bytes / job.total_bytes) if job.total_bytes else 0.0
         self._draw_progress(share)
-        self.headline.config(text=f"{share:.0%}")
+        unpacking = isinstance(job, Packer) and job.phase == "unpacking"
+        self.headline.config(text=f"Opening {share:.0%}" if unpacking else f"{share:.0%}")
         text = f"{format_size(min(job.done_bytes, job.total_bytes))} of {format_size(job.total_bytes)}"
         seconds = time.perf_counter() - self.started
         if share > 0.03 and seconds > 1:
@@ -912,6 +955,9 @@ class App:
             wait = plural(max(1, round(left)), "second") if left < 90 else plural(round(left / 60), "minute")
             text += f", about {wait} left"
         self.detail.config(text=text)
+        if unpacking:
+            text = f"Opening {job.current}: " + text
+            self.detail.config(text=text)
         if isinstance(job, Packer):
             boxes = list(job.shelf.boxes)
             waiting = [Box(job.plan.limit) for _ in range(len(job.plan.boxes) - len(boxes))]
@@ -929,7 +975,7 @@ class App:
             self.progress.create_rectangle(0, 0, width * share, height, fill=TAPE, width=0)
 
 
-def start(folder: str | None = None) -> None:
+def start(sources: Sequence[str] = ()) -> None:
     # Every drawing call waits for Python's lock. With 16 busy workers the usual 5 ms turns add up.
     sys.setswitchinterval(0.0005)
     if os.name == "nt":
@@ -941,5 +987,5 @@ def start(folder: str | None = None) -> None:
         root = TkinterDnD.Tk()
     except (ImportError, RuntimeError):  # works without it, only dropping is gone
         root = tk.Tk()
-    App(root, folder)
+    App(root, sources)
     root.mainloop()

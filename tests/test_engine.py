@@ -444,3 +444,286 @@ def test_join_note_cannot_carry_a_command() -> None:
     for name in ('a" & calc & ".bin', "a%PATH%.bin"):
         assert "copy /b" not in pack.how_to_join(name, [name + ".001", name + ".002"])
     assert "\ncalc" not in pack.how_to_join("a\ncalc", ["a\ncalc.001", "a\ncalc.002"])
+
+
+# --- Anything can go in: archives, single files, mixes
+
+import tarfile  # noqa: E402
+
+from zipsplitter.sources import bsdtar, is_set_zip, scan_sources  # noqa: E402
+
+DATA = Path(__file__).parent / "data"
+
+
+def split_sources(sources: list, out: Path, limit: int = MB, **options) -> pack.Result:  # type: ignore[type-arg]
+    result = Packer(make_plan(scan_sources([str(s) for s in sources], **options), limit), str(out)).run()
+    for path in result.zips:
+        assert os.path.getsize(path) <= limit
+        with zipfile.ZipFile(path) as z:
+            assert z.testzip() is None
+    assert not [n for n in os.listdir(out) if n.startswith(".zipsplitter")]
+    return result
+
+
+def unpacked(result: pack.Result, tmp: Path) -> dict[str, bytes | None]:
+    joined = Joiner(result.zips[0], str(tmp)).run()
+    return contents(Path(joined.folder))
+
+
+def zip_of(path: Path, files: dict[str, bytes], method: int = zipfile.ZIP_DEFLATED) -> Path:
+    with zipfile.ZipFile(path, "w", method) as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    return path
+
+
+SAMPLE = {"photos/a.jpg": noise(700_000), "notes/b.txt": text(900_000), "film.mp4": noise(1_600_000, 3)}
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_a_zip_goes_in(tmp_path: Path, method: int) -> None:
+    archive = zip_of(tmp_path / "Holiday.zip", SAMPLE, method)
+    plan = make_plan(scan_sources([str(archive)]), MB)
+    assert {i.name for i in plan.scan.items} == {f"Holiday/{n}" for n in SAMPLE}
+    result = split_sources([archive], tmp_path / "out")
+    assert os.path.basename(result.folder) == "Holiday zips"
+    assert unpacked(result, tmp_path / "back") == SAMPLE
+
+
+def test_a_zip_with_one_folder_inside_is_not_doubled(tmp_path: Path) -> None:
+    archive = zip_of(tmp_path / "download (1).zip", {f"Holiday/{n}": d for n, d in SAMPLE.items()})
+    result = split_sources([archive], tmp_path / "out")
+    assert os.path.basename(result.folder) == "Holiday zips"
+    assert unpacked(result, tmp_path / "back") == SAMPLE
+
+
+@pytest.mark.parametrize(
+    "ending, mode", [(".tar", "w"), (".tar.gz", "w:gz"), (".tgz", "w:gz"), (".tar.bz2", "w:bz2"), (".tar.xz", "w:xz")]
+)
+def test_tar_archives_go_in(tmp_path: Path, ending: str, mode: str) -> None:
+    source = write(tmp_path / "src", SAMPLE)
+    archive = tmp_path / f"Backup{ending}"
+    with tarfile.open(archive, mode) as tar:
+        for name in SAMPLE:
+            tar.add(source / name, arcname=name)
+        link = tarfile.TarInfo("evil-link")
+        link.type, link.linkname = tarfile.SYMTYPE, "/etc/passwd"
+        tar.addfile(link)
+    result = split_sources([archive], tmp_path / "out")
+    assert unpacked(result, tmp_path / "back") == SAMPLE
+    assert ("Backup/evil-link", "a link") in result.skipped
+
+
+needs_bsdtar = pytest.mark.skipif(bsdtar() is None, reason="no bsdtar to read 7z and rar")
+
+
+@needs_bsdtar
+@pytest.mark.parametrize("name", ["rar.rar", "7zip_lzma2.7z"])
+def test_7z_and_rar_go_in(tmp_path: Path, name: str) -> None:
+    import shutil
+
+    archive = tmp_path / name
+    shutil.copy(DATA / name, archive)
+    plan = make_plan(scan_sources([str(archive)]), MB)
+    assert plan.jobs
+    result = split_sources([archive], tmp_path / "out")
+    back = unpacked(result, tmp_path / "back")
+    assert back and all(isinstance(v, bytes) or v is None for v in back.values())
+    if name == "rar.rar":
+        assert back["test.txt"] == back["testdir/test.txt"] == b"test text document\r\n"
+        assert ("rar/testlink", "a link") in result.skipped
+
+
+def test_a_mix_of_everything(tmp_path: Path) -> None:
+    folder = write(tmp_path / "in" / "Photos", {"a.jpg": noise(400_000), "b.jpg": noise(300_000, 2)})
+    single = write(tmp_path / "in", {"film.mp4": noise(2_500_000, 4), "notes.txt": b"hi"})
+    archive = zip_of(tmp_path / "in" / "Music.zip", {"song.mp3": noise(500_000, 5)})
+    other = write(tmp_path / "in" / "elsewhere", {"notes.txt": b"same name, other file"})
+    sources = [folder, single / "film.mp4", single / "notes.txt", archive, other / "notes.txt"]
+    result = split_sources(sources, tmp_path / "out")
+    assert os.path.basename(result.folder) == "in zips"
+    assert unpacked(result, tmp_path / "back") == {
+        "Photos/a.jpg": noise(400_000),
+        "Photos/b.jpg": noise(300_000, 2),
+        "film.mp4": noise(2_500_000, 4),
+        "notes.txt": b"hi",
+        "Music/song.mp3": noise(500_000, 5),
+        "notes (2).txt": b"same name, other file",
+    }
+
+
+def test_one_big_file(tmp_path: Path) -> None:
+    film = write(tmp_path, {"film.mp4": noise(3_500_000)}) / "film.mp4"
+    result = split_sources([film], tmp_path / "out")
+    assert os.path.basename(result.folder) == "film zips" and len(result.split) == 1
+    assert unpacked(result, tmp_path / "back") == {"film.mp4": noise(3_500_000)}
+
+
+def test_filters_reach_inside_archives(tmp_path: Path) -> None:
+    archive = zip_of(
+        tmp_path / "A.zip", {"x/a.jpg": b"1", "x/node_modules/b.js": b"2", "x/c.txt": b"3", "x/d.jpg": b"4"}
+    )
+    found = scan_sources([str(archive)], ["node_modules"], "Photos")
+    assert sorted(i.name for i in found.items) == ["x/a.jpg", "x/d.jpg"]
+
+
+def test_password_and_unsafe_zips(tmp_path: Path) -> None:
+    locked = tmp_path / "locked.zip"
+    zip_of(locked, {"secret.txt": b"x"})
+    data = bytearray(locked.read_bytes())  # mark it encrypted, as zipfile cannot write that
+    data[6] |= 1
+    data[data.index(b"PK\1\2") + 8] |= 1
+    locked.write_bytes(data)
+    with pytest.raises(ZipSplitterError, match="password"):
+        scan_sources([str(locked)])
+    evil = zip_of(tmp_path / "evil.zip", {"../../outside.txt": b"x", "ok.txt": b"fine", "/abs.txt": b"y"})
+    result = split_sources([evil], tmp_path / "out")
+    assert ("evil/../../outside.txt", "an unsafe name") in result.skipped
+    assert not list(tmp_path.rglob("outside.txt"))
+    assert "ok.txt" in unpacked(result, tmp_path / "back")
+
+
+def test_archive_that_lies_about_its_size(tmp_path: Path) -> None:
+    archive = zip_of(tmp_path / "liar.zip", {"a.txt": b"x" * 5000})
+    data = bytearray(archive.read_bytes())
+    for header in (b"PK\3\4", b"PK\1\2"):  # claim 50 bytes instead of 5000
+        at = data.index(header)
+        offset = at + (22 if header == b"PK\3\4" else 24)
+        data[offset : offset + 4] = (50).to_bytes(4, "little")
+    archive.write_bytes(data)
+    with pytest.raises(ZipSplitterError):
+        split_sources([archive], tmp_path / "out")
+    assert not [p for p in (tmp_path / "out").iterdir()] if (tmp_path / "out").exists() else True
+
+
+def test_unpacking_can_be_stopped(tmp_path: Path) -> None:
+    archive = zip_of(tmp_path / "big.zip", {f"{n}.bin": noise(2_000_000, n) for n in range(8)}, zipfile.ZIP_STORED)
+    packer = Packer(make_plan(scan_sources([str(archive)]), MB), str(tmp_path / "out"))
+    failure: list[BaseException] = []
+    thread = threading.Thread(target=lambda: failure.append(_run(packer)))
+    thread.start()
+    while not packer.done_bytes and thread.is_alive():
+        time.sleep(0.001)
+    packer.cancel()
+    thread.join(20)
+    assert isinstance(failure[0], Cancelled)
+    assert os.listdir(tmp_path / "out") == []
+
+
+def _run(packer: Packer) -> BaseException | None:
+    try:
+        packer.run()
+    except BaseException as error:
+        return error
+    return None
+
+
+def test_sets_are_recognised(tmp_path: Path) -> None:
+    result = split(write(tmp_path / "s", {"a.txt": b"x"}), tmp_path / "out")
+    assert is_set_zip(result.zips[0])
+    assert not is_set_zip(str(zip_of(tmp_path / "plain.zip", {"a.txt": b"x"})))
+
+
+def test_command_line_takes_many_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    archive = zip_of(tmp_path / "Pack.zip", {"a.txt": b"from the zip"})
+    single = write(tmp_path, {"b.txt": b"loose"}) / "b.txt"
+    monkeypatch.setattr(
+        sys, "argv", ["zipsplitter", str(archive), str(single), "--size", "5 MB", "--to", str(tmp_path / "o")]
+    )
+    assert main() == 0
+    zips = list((tmp_path / "o").rglob("*.zip"))
+    assert len(zips) == 1 and sorted(zipfile.ZipFile(zips[0]).namelist()) == [
+        f"{tmp_path.name}/Pack/a.txt",
+        f"{tmp_path.name}/b.txt",
+    ]
+
+
+@needs_bsdtar
+@pytest.mark.skipif(os.name != "nt", reason="the problem is Windows' tar")
+def test_7z_in_a_folder_with_a_foreign_name(tmp_path: Path) -> None:
+    import shutil
+
+    folder = tmp_path / "Zoë 日本"
+    folder.mkdir()
+    shutil.copy(DATA / "rar.rar", folder / "a b.rar")
+    result = split_sources([folder / "a b.rar"], tmp_path / "out")
+    assert unpacked(result, tmp_path / "back")["test.txt"] == b"test text document\r\n"
+
+
+@needs_bsdtar
+def test_a_damaged_7z_stops_the_run(tmp_path: Path) -> None:
+    whole = (DATA / "7zip_lzma2.7z").read_bytes()
+    (tmp_path / "cut.7z").write_bytes(whole[: len(whole) // 2])
+    with pytest.raises(ZipSplitterError):
+        split_sources([tmp_path / "cut.7z"], tmp_path / "out")
+    assert not (tmp_path / "out").exists() or os.listdir(tmp_path / "out") == []
+
+
+def test_filters_also_limit_unpacking(tmp_path: Path) -> None:
+    archive = zip_of(tmp_path / "A.zip", {"x/a.jpg": b"1" * 1000, "x/big.bin": noise(3_000_000)}, zipfile.ZIP_STORED)
+    packer = Packer(make_plan(scan_sources([str(archive)], kind="Photos"), MB), str(tmp_path / "out"))
+    seen = []
+    real = pack.unpack
+
+    def watch(*args, **kwargs):  # type: ignore[no-untyped-def]
+        seen.append(packer.total_bytes)
+        return real(*args, **kwargs)
+
+    pack.unpack = watch
+    try:
+        result = packer.run()
+    finally:
+        pack.unpack = real
+    assert seen == [1000]
+    assert zipfile.ZipFile(result.zips[0]).namelist() == ["x/a.jpg"]
+
+
+def test_same_name_twice_in_an_archive(tmp_path: Path) -> None:
+    archive = zip_of(tmp_path / "linux.zip", {"d/A.txt": b"upper", "d/a.txt": b"lower", "d/b.txt": b"fine"})
+    result = split_sources([archive], tmp_path / "out")
+    names = zipfile.ZipFile(result.zips[0]).namelist()
+    if os.name == "nt":
+        assert len(names) == 2 and ("linux/d/a.txt", "same name as another file in the archive") in result.skipped
+    else:
+        assert len(names) == 3
+
+
+@needs_bsdtar
+def test_stop_while_7z_unpacks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import shutil
+
+    from zipsplitter import sources
+
+    shutil.copy(DATA / "7zip_lzma2.7z", tmp_path / "a.7z")
+    calls = []
+
+    class Stuck:  # as if tar.exe were still busy with one huge file
+        def put(self, item: object) -> None:
+            pass
+
+        def get(self, timeout: float | None = None) -> bytes:
+            calls.append(1)
+            time.sleep(0.05)
+            raise sources.queue.Empty
+
+    import types
+
+    monkeypatch.setattr(sources, "queue", types.SimpleNamespace(SimpleQueue=Stuck, Empty=sources.queue.Empty))
+    packer = Packer(make_plan(scan_sources([str(tmp_path / "a.7z")]), MB), str(tmp_path / "out"))
+    threading.Timer(0.5, packer.cancel).start()
+    started = time.perf_counter()
+    with pytest.raises(Cancelled):
+        packer.run()
+    assert time.perf_counter() - started < 5 and calls
+    assert os.listdir(tmp_path / "out") == []
+
+
+def test_dot_slash_names_are_fine(tmp_path: Path) -> None:
+    archive = tmp_path / "dot.tgz"
+    source = write(tmp_path / "d", {"x.txt": b"inside"})
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(source / "x.txt", arcname="./x.txt")
+    result = split_sources([archive], tmp_path / "out")
+    assert unpacked(result, tmp_path / "back") == {"x.txt": b"inside"} and not result.skipped
