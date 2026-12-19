@@ -684,7 +684,8 @@ def test_same_name_twice_in_an_archive(tmp_path: Path) -> None:
     archive = zip_of(tmp_path / "linux.zip", {"d/A.txt": b"upper", "d/a.txt": b"lower", "d/b.txt": b"fine"})
     result = split_sources([archive], tmp_path / "out")
     names = zipfile.ZipFile(result.zips[0]).namelist()
-    if os.name == "nt":
+    (tmp_path / "Case").write_bytes(b"")
+    if (tmp_path / "case").exists():  # Windows and Mac disks see one name here
         assert len(names) == 2 and ("linux/d/a.txt", "same name as another file in the archive") in result.skipped
     else:
         assert len(names) == 3
